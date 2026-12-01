@@ -1,12 +1,13 @@
-import datetime
-
+from datetime import datetime, timezone
+from pathlib import Path
+from src.redepict.db.crud import create_analysis, create_drawing
+from src.redepict.services.gemini_service import analyze_user_drawing
 from fastapi import APIRouter, UploadFile, File, HTTPException, status, Depends
 from sqlalchemy.orm import Session
 from src.redepict.db.base import get_db
-from src.redepict.api.schemas import DrawingResponse
-from .file_path import save_upload_file
+from src.redepict.api.schemas import AnalysisResponse, DrawingResponse, SubmissionResponse
 from src.redepict.api.dependencies import get_current_user
-from src.redepict.models.models import User
+from src.redepict.models.models import Drawing, User
 from src.redepict.storage import minio_client
 from src.redepict.core.config import settings #!!!
 
@@ -73,4 +74,40 @@ async def upload_drawing(
     resp.image_url = minio_client.get_presigned_url(
         drawing.minio_bucket, drawing.minio_object_key)
     return resp
-    # return drawing
+
+@router.post("/drawings/{drawing_id}/analyze", response_model=AnalysisResponse)
+async def analyze_existing_drawing(
+    drawing_id: int, db: Session = Depends(get_db)
+):
+
+    drawing = db.query(Drawing).filter(Drawing.id == drawing_id).first()
+    if not drawing:
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    if drawing.analysis:
+        return drawing.analysis
+      
+    image_bytes = minio_client.download_bytes(drawing.bucket, drawing.object_key)
+    if not image_bytes.exists():
+        raise HTTPException(
+            status_code=404, detail="Image file not found in storage"
+        )
+
+    try:
+        ai_result, model_name = await analyze_user_drawing(image_bytes)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    analysis_record = create_analysis(
+        db=db,
+        user_id=current_user.id,
+        bucket=settings.MINIO_BUCKET,
+        object_key=object_key,
+        original_name=file.filename or "unnamed",
+        mime_type=file.content_type,
+        size_bytes=len(content),
+        technique=technique,
+        level=level,
+    )
+
+    return analysis_record
