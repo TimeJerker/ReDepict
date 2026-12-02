@@ -8,7 +8,10 @@ from src.redepict.db.base import get_db
 from src.redepict.api.schemas import AnalysisResponse, DrawingResponse, SubmissionResponse
 from src.redepict.api.dependencies import get_current_user
 from src.redepict.models.models import Drawing, User
-from src.redepict.api.file_path import save_upload_file
+from src.redepict.storage import minio_client
+from src.redepict.core.config import settings #!!!
+
+import src.redepict.db.crud as crud
 
 router = APIRouter(prefix="/upload-drawing", tags=["Upload-drawing"])
 
@@ -16,7 +19,7 @@ ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"]
 
 MAX_FILE_SIZE = 5 * 1024 * 1024
 
-@router.post("/upload-drawing", response_model=SubmissionResponse)
+@router.post("/upload-drawing", response_model=DrawingResponse)
 async def upload_drawing(
     file: UploadFile = File(...),
     technique: str | None = None,
@@ -28,38 +31,49 @@ async def upload_drawing(
     if file.content_type not in ALLOWED_IMAGE_TYPES:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Allow only jpeg / png / webp",
+            detail="Допустимы только jpeg / png / webp",
+        )
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Файл пустой",
         )
 
     if file.size > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File is too big. Max size: 5 Mb."
+            detail="Файл слишком большой. Максимальный размер: 5 МБ."
         )
 
-    saved_file_path = await save_upload_file(file)
+    # Придумываем уникальный ключ и кладём файл в MinIO.
+    object_key = minio_client.build_object_key(
+        user_id=current_user.id,
+        original_name=file.filename or "drawing.png",
+    )
+    minio_client.upload_bytes(object_key, content, file.content_type)
 
-    new_drawing = create_drawing(
-            db=db,
-            user_id=current_user.id,
-            object_key=saved_file_path,
-            original_name=file.filename or "unnamed",
-            mime_type=file.content_type,
-            size_bytes=file.size or 0,  # size бывает None — страховка
-            technique=technique,
-            level=level,
-            image_url=f"/{saved_file_path}",
-        )
+    # file_path = await save_upload_file(file)
 
-    db_responce = SubmissionResponse(
-        id=new_drawing.id,
-        user_id=new_drawing.user_id,
-        filename=new_drawing.original_name,
-        file_path=new_drawing.object_key,
-        created_at=datetime.now(timezone.utc)
+    drawing = crud.create_drawing(
+        db=db,
+        user_id=current_user.id,
+        bucket=settings.MINIO_BUCKET,
+        object_key=object_key,
+        original_name=file.filename or "unnamed",
+        mime_type=file.content_type,
+        size_bytes=len(content),
+        technique=technique,
+        level=level,
     )
 
-    return db_responce
+    # В ответ добавляем свежую временную ссылку на картинку.
+    resp = DrawingResponse.model_validate(drawing,
+                                          from_attributes=True)
+    resp.image_url = minio_client.get_presigned_url(
+        drawing.minio_bucket, drawing.minio_object_key)
+    return resp
 
 @router.post("/drawings/{drawing_id}/analyze", response_model=AnalysisResponse)
 async def analyze_existing_drawing(
@@ -72,24 +86,28 @@ async def analyze_existing_drawing(
 
     if drawing.analysis:
         return drawing.analysis
-
-    image_path = Path(drawing.object_key)
-    if not image_path.exists():
+      
+    image_bytes = minio_client.download_bytes(drawing.bucket, drawing.object_key)
+    if not image_bytes.exists():
         raise HTTPException(
-            status_code=404, detail="Image file not found on the server"
+            status_code=404, detail="Image file not found in storage"
         )
 
     try:
-        ai_result, model_name = await analyze_user_drawing(image_path)
+        ai_result, model_name = await analyze_user_drawing(image_bytes)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
     analysis_record = create_analysis(
         db=db,
-        drawing_id=drawing.id,
-        model_name=model_name,
-        score=ai_result.score,
-        summary=ai_result.summary,
+        user_id=current_user.id,
+        bucket=settings.MINIO_BUCKET,
+        object_key=object_key,
+        original_name=file.filename or "unnamed",
+        mime_type=file.content_type,
+        size_bytes=len(content),
+        technique=technique,
+        level=level,
     )
 
     return analysis_record
