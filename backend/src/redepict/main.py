@@ -9,6 +9,7 @@ app = FastAPI(
     title="ReDepict Connect API",
     version="1.0",
     description="REST API для управления приложением",
+    swagger_ui_parameters={"persistAuthorization": True},
 )
 
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
