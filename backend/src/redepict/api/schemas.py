@@ -79,3 +79,16 @@ class DrawingResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+class ChatMessageCreate(BaseModel):
+    content: str
+
+class ChatMessageResponse(BaseModel):
+    id: int
+    drawing_id: int
+    user_id: int
+    role: str
+    content: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)

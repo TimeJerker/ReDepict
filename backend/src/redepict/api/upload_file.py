@@ -5,11 +5,13 @@ from src.redepict.services.gemini_service import analyze_user_drawing
 from fastapi import APIRouter, UploadFile, File, HTTPException, status, Depends
 from sqlalchemy.orm import Session
 from src.redepict.db.base import get_db
-from src.redepict.api.schemas import AnalysisResponse, DrawingResponse, SubmissionResponse
+from src.redepict.api.schemas import AnalysisResponse, DrawingResponse, ChatMessageCreate, ChatMessageResponse
 from src.redepict.api.dependencies import get_current_user
-from src.redepict.models.models import Drawing, User
+from src.redepict.models.models import Drawing, User, ChatMessage
 from src.redepict.storage import minio_client
 from src.redepict.core.config import settings #!!!
+from src.redepict.storage.minio_client import download_bytes
+from redepict.services.gemini_service import continue_drawing_chat
 
 import src.redepict.db.crud as crud
 
@@ -111,3 +113,77 @@ async def analyze_existing_drawing(
     )
 
     return analysis_record
+
+@router.post("/drawings/{drawing_id}/chat", response_model=ChatMessageResponse)
+async def send_chat_message(
+    drawing_id: int,
+    message_data: ChatMessageCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+
+    drawing = db.query(Drawing).filter(Drawing.id == drawing_id).first()
+    if not drawing:
+        raise HTTPException(status_code=404, detail="Рисунок не найден")
+
+    try:
+        image_bytes = minio_client.download_bytes(drawing.minio_bucket, drawing.minio_object_key)
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Не удалось загрузить файл из MinIO: {str(e)}")
+
+    past_messages = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.drawing_id == drawing_id)
+        .order_by(ChatMessage.created_at.asc())
+        .all()
+    )
+
+    history = [{"role": msg.role, "content": msg.content} for msg in past_messages]
+
+    user_db_message = ChatMessage(
+        drawing_id=drawing_id,
+        user_id=current_user.id,
+        role="user",
+        content=message_data.content,
+    )
+    db.add(user_db_message)
+    db.commit()
+
+
+    try:
+        ai_reply = await continue_drawing_chat(
+            image_input=image_bytes,
+            history=history,
+            new_message=message_data.content,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    assistant_db_message = ChatMessage(
+        drawing_id=drawing_id,
+        user_id=current_user.id,
+        role="assistant",
+        content=ai_reply,
+    )
+    db.add(assistant_db_message)
+    db.commit()
+    db.refresh(assistant_db_message)
+
+    return assistant_db_message
+
+
+@router.get("/drawings/{drawing_id}/chat", response_model=list[ChatMessageResponse])
+async def get_drawing_chat_history(
+    drawing_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """для фронтенда: получить всю историю чата по рисунку."""
+    messages = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.drawing_id == drawing_id)
+        .order_by(ChatMessage.created_at.asc())
+        .all()
+    )
+    return messages 
