@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from src.redepict.api import upload_file, auth
+from src.redepict.api import auth
 from src.redepict.db.base import Base, engine
 from src.redepict.api import drawings
 
@@ -18,7 +18,6 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 Base.metadata.create_all(bind=engine)
 
 #Подключить роутеры
-app.include_router(upload_file.router)
 app.include_router(auth.router)
 app.include_router(drawings.router)
 
