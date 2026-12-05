@@ -47,6 +47,7 @@ export default function App() {
   };
 
   // Загрузка файла
+    // Загрузка файла и запуск первичного анализа
   const handleFileSelected = async (file: File) => {
     setError(null);
 
@@ -66,25 +67,39 @@ export default function App() {
     setScreen('analysis');
 
     try {
-      const data = await worksApi.upload(file);
-      
+      // 1. Загружаем рисунок в MinIO и БД
+      const uploaded = await worksApi.upload(file);
+
+      // Обновляем id, но оставляем isUploading: true, пока идет ИИ-анализ
       setActiveWork({
-        id: data.id,
-        imageUrl: localUrl,        
-        serverFilePath: data.image_url, 
-        aiFeedback: data.status === 'analyzed' ? "Анализ готов" : "ИИ анализирует...",
+        id: uploaded.id,
+        imageUrl: localUrl,
+        serverFilePath: uploaded.image_url,
+        aiFeedback: null,
+        isUploading: true,
+      });
+
+      // 2. Запрашиваем первичный анализ от нейросети
+      const analysis = await worksApi.analyze(uploaded.id);
+      const formattedFeedback = `Оценка: ${analysis.score}/10\n\n${analysis.summary}`;
+
+      setActiveWork({
+        id: uploaded.id,
+        imageUrl: localUrl,
+        serverFilePath: uploaded.image_url,
+        aiFeedback: formattedFeedback,
         isUploading: false,
       });
-      
     } catch (err: any) {
-      console.error('Ошибка загрузки:', err);
-      setError(err.message || 'Не удалось загрузить файл.');
+      console.error('Ошибка загрузки или анализа:', err);
+      setError(err.message || 'Не удалось обработать файл.');
       setScreen('home');
       setActiveWork(null);
       URL.revokeObjectURL(localUrl);
       currentBlobUrl.current = null;
     }
   };
+
   
   // Если пользователь не авторизован — показываем экран логина
   if (!isAuthenticated) {

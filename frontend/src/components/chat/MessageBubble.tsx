@@ -15,21 +15,16 @@ interface MessageBubbleProps {
 export const MessageBubble = ({ message }: MessageBubbleProps) => {
   const isUser = message.role === 'user';
 
-  if (isUser) {
+    if (isUser) {
     return (
-      <div className="self-end flex flex-col gap-2.5 p-4 rounded-xl bg-[var(--color-bg-lite)] w-[272px] max-w-full">
-        {/* Если есть ссылка на картинку, рендерим её */}
-        {message.imageUrl ? (
+      <div className="self-end flex flex-col gap-2.5 p-4 rounded-xl bg-[var(--color-bg-lite)] max-w-[420px]">
+        {/* Рендерим картинку только если она прикреплена к этому сообщению */}
+        {message.imageUrl && (
           <img
             src={message.imageUrl}
             alt="Загруженный рисунок"
-            className="w-full aspect-[4/3] object-cover rounded-lg border border-[var(--color-border-default)]"
+            className="w-[240px] max-w-full aspect-[4/3] object-cover rounded-lg border border-[var(--color-border-default)]"
           />
-        ) : (
-          // Заглушка, если картинки нет (на всякий случай)
-          <div className="w-full aspect-[4/3] rounded-lg bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] flex items-center justify-center">
-            <ImageIcon size={32} className="text-[var(--color-text-secondary)]" />
-          </div>
         )}
         
         <p className="text-sm font-bold text-[var(--color-text-secondary)] whitespace-pre-line">
@@ -38,6 +33,7 @@ export const MessageBubble = ({ message }: MessageBubbleProps) => {
       </div>
     );
   }
+
 
   return (
     <div className="self-start w-[600px] max-w-full p-4 rounded-xl bg-[var(--color-bg-secondary)]">

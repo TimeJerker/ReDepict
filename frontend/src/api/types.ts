@@ -2,8 +2,8 @@
 export interface DrawingResponse {
   id: number;
   user_id: number;
-  bucket: string;
-  object_key: string;
+  minio_bucket: string;
+  minio_object_key: string;
   image_url: string | null;
   original_name: string;
   mime_type: string;
@@ -14,9 +14,20 @@ export interface DrawingResponse {
   created_at: string;
 }
 
+export interface AnalysisResponse {
+  id: number;
+  drawing_id: number;
+  model: string;
+  score: number;
+  summary: string;
+  created_at: string;
+}
+
 export interface ChatMessageResponse {
   id: number;
-  role: 'user' | 'ai';
-  text: string;
+  drawing_id: number;
+  user_id: number;
+  role: 'user' | 'assistant';
+  content: string;
   created_at: string;
 }
