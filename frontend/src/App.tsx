@@ -2,35 +2,37 @@
 import { useState, useEffect, useRef } from 'react';
 import { HomeScreen } from './screens/HomeScreen';
 import { AnalysisScreen } from './screens/AnalysisScreen';
+import { LoginScreen } from './screens/LoginScreen';
 import { worksApi } from './api/works';
+import type { DrawingResponse } from './api/types';
 import { Toast } from './components/ui/Toast';
 import type { Screen } from './components/layout/Header';
 
-// Тип для текущей работы
-// Мы используем его, чтобы хранить как временные (локальные), так и реальные данные с бэка
 export interface ActiveWork {
-  id: number | string; // string, пока бэк не ответил (например, 'temp')
-  imageUrl: string;    
+  id: number | string;
+  imageUrl: string;
   aiFeedback: string | null;
-  isUploading: boolean; // Флаг, чтобы показать в чате "ИИ печатает..."
-  serverFilePath?: string;  // Сохраняем путь с сервера отдельно (на будущее)
+  isUploading: boolean;
+  serverFilePath?: string | null;
 }
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
   const [activeWork, setActiveWork] = useState<ActiveWork | null>(null);
+  const [works, setWorks] = useState<DrawingResponse[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [error, setError] = useState<string | null>(null);
 
-  // Используем useRef, чтобы помнить текущую временную ссылку и удалять её при смене фото
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(
+    !!localStorage.getItem('access_token')
+  );
+
   const currentBlobUrl = useRef<string | null>(null);
-  
-  // Применяем тему к HTML тегу
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
-  // Очистка памяти при размонтировании App (например, при закрытии вкладки)
   useEffect(() => {
     return () => {
       if (currentBlobUrl.current) {
@@ -39,25 +41,83 @@ export default function App() {
     };
   }, []);
 
+  const fetchMyDrawings = async () => {
+    try {
+      const list = await worksApi.getMyDrawings();
+      setWorks(list);
+      return list;
+    } catch (err) {
+      console.error('Ошибка загрузки списка работ:', err);
+      return [];
+    }
+  };
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      fetchMyDrawings();
+    }
+  }, [isAuthenticated]);
+
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   };
+  const handleLogout = () => {
+  localStorage.removeItem('access_token');
+  if (currentBlobUrl.current) {
+    URL.revokeObjectURL(currentBlobUrl.current);
+    currentBlobUrl.current = null;
+  }
+  setWorks([]);
+  setActiveWork(null);
+  setScreen('home');
+  setIsAuthenticated(false);
+};
 
-  // Функция, которая вызывается, когда пользователь выбрал файл в HomeScreen
+  const handleSelectWork = async (drawing: DrawingResponse) => {
+    setError(null);
+    setScreen('analysis');
+
+    setActiveWork({
+      id: drawing.id,
+      imageUrl: drawing.image_url || '',
+      aiFeedback: null,
+      isUploading: true,
+    });
+
+    try {
+      const analysis = await worksApi.analyze(drawing.id);
+      const formattedFeedback = `**Оценка: ${analysis.score}/10**\n\n${analysis.summary}`;
+
+      setActiveWork({
+        id: drawing.id,
+        imageUrl: drawing.image_url || '',
+        aiFeedback: formattedFeedback,
+        isUploading: false,
+      });
+    } catch (err: any) {
+      console.error('Ошибка загрузки анализа:', err);
+      setError(err.message || 'Не удалось загрузить разбор работы.');
+      setActiveWork((prev) => (prev ? { ...prev, isUploading: false } : null));
+    }
+  };
+
+  const handleNavigate = (targetScreen: Screen) => {
+    setScreen(targetScreen);
+    if (targetScreen === 'analysis' && !activeWork && works.length > 0) {
+      handleSelectWork(works[0]);
+    }
+  };
+
   const handleFileSelected = async (file: File) => {
     setError(null);
 
-    // 1. Удаляем старую локальную ссылку из памяти, если она была
     if (currentBlobUrl.current) {
       URL.revokeObjectURL(currentBlobUrl.current);
     }
 
-    // 2. Создаем новую временную локальную ссылку
     const localUrl = URL.createObjectURL(file);
     currentBlobUrl.current = localUrl;
 
-
-    // 3. Мгновенно переключаем экран и показываем локальную картинку
     setActiveWork({
       id: 'temp',
       imageUrl: localUrl,
@@ -66,77 +126,79 @@ export default function App() {
     });
     setScreen('analysis');
 
-    //ИМИТАЦИЯ ОТВЕТА БЭКЕНДА (задержка 3 секунды)
-    setTimeout(() => {
-      setActiveWork({
-        id: 1, // Фейковый ID
-        imageUrl: localUrl,
-        serverFilePath: 'mock/path.jpg',
-        aiFeedback: "Это тестовый ответ от ИИ (мок).\n• Композиция: объект слишком близко к левому краю — попробуйте сместить ближе к центру.\n• Тени: слишком мягкие. Добавьте более тёмный тон под объектом — это усилит контраст.",
-        isUploading: false, // Выключает лоадер, показывает ответ
-      });
-    }, 3000); 
-
-    /*
-    //  РЕАЛЬНЫЙ ЗАПРОС (раскомментировать, когда бэкенд будет готов)
-    // 4. В фоне отправляем файл на бэкенд
     try {
-      const data = await worksApi.upload(file);
-      
-      // 5. Бэк ответил успешно. 
-      // ВАЖНО: imageUrl оставляем прежним (localUrl), чтобы картинка не мигала!
+      const uploaded = await worksApi.upload(file);
+
       setActiveWork({
-        id: data.id,
-        imageUrl: localUrl,        // <--- ОСТАВЛЯЕМ ЛОКАЛЬНУЮ ССЫЛКУ
-        serverFilePath: data.file_path, // Сохраняем путь с сервера, если понадобится
-        aiFeedback: data.ai_feedback,
+        id: uploaded.id,
+        imageUrl: localUrl,
+        serverFilePath: uploaded.image_url,
+        aiFeedback: null,
+        isUploading: true,
+      });
+
+      const analysis = await worksApi.analyze(uploaded.id);
+      const formattedFeedback = `**Оценка: ${analysis.score}/10**\n\n${analysis.summary}`;
+
+
+      setActiveWork({
+        id: uploaded.id,
+        imageUrl: localUrl,
+        serverFilePath: uploaded.image_url,
+        aiFeedback: formattedFeedback,
         isUploading: false,
       });
 
-  
-      
+      // Обновляем список работ в сайдбаре
+      await fetchMyDrawings();
     } catch (err: any) {
-      // Если произошла ошибка (например, бэк упал или файл не прошел валидацию)
-      console.error('Ошибка загрузки:', err);
-      
-      // Показываем ошибку
-      setError(err.message || 'Не удалось загрузить файл. Попробуйте еще раз.');
-      
-      // Возвращаем пользователя на главный экран
+      console.error('Ошибка загрузки или анализа:', err);
+      setError(err.message || 'Не удалось обработать файл.');
       setScreen('home');
       setActiveWork(null);
-      
-      // Очищаем память
       URL.revokeObjectURL(localUrl);
       currentBlobUrl.current = null;
-    }*/
+    }
   };
+
+  if (!isAuthenticated) {
+    return (
+      <LoginScreen
+        onLoginSuccess={() => setIsAuthenticated(true)}
+        theme={theme}
+        toggleTheme={toggleTheme}
+      />
+    );
+  }
 
   return (
     <>
-      {screen === 'home' ? (
-        <HomeScreen 
-          onNavigate={setScreen} 
-          onFileSelected={handleFileSelected} 
-          theme={theme} 
-          toggleTheme={toggleTheme} 
-        />
-      ) : (
-        <AnalysisScreen 
-          activeWork={activeWork}
-          onNavigate={setScreen} 
-          onFileSelected={handleFileSelected}
-          theme={theme} 
-          toggleTheme={toggleTheme} 
-        />
-      )}
+    {screen === 'home' ? (
+      <HomeScreen
+        onNavigate={handleNavigate}
+        onFileSelected={handleFileSelected}
+        theme={theme}
+        toggleTheme={toggleTheme}
+        onLogout={handleLogout}
+      />
+    ) : (
+      <AnalysisScreen
+        activeWork={activeWork}
+        works={works}
+        onSelectWork={handleSelectWork}
+        onNavigate={handleNavigate}
+        onFileSelected={handleFileSelected}
+        theme={theme}
+        toggleTheme={toggleTheme}
+        onLogout={handleLogout}
+      />
+    )}
 
-      {/* Глобальный Toast для ошибок на уровне App */}
       {error && (
-        <Toast 
-          message={error} 
-          type="error" 
-          onClose={() => setError(null)} 
+        <Toast
+          message={error}
+          type="error"
+          onClose={() => setError(null)}
         />
       )}
     </>
