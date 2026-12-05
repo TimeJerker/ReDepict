@@ -10,7 +10,7 @@ export const worksApi = {
   upload: (file: File) => {
     const form = new FormData();
     form.append('file', file);
-    return request<DrawingResponse>('/upload-drawing/upload-drawing', {
+    return request<DrawingResponse>('/drawings', {
       method: 'POST',
       body: form,
     });
@@ -18,20 +18,20 @@ export const worksApi = {
 
   analyze: (drawingId: number | string) => {
     return request<AnalysisResponse>(
-      `/upload-drawing/drawings/${drawingId}/analyze`,
+      `/drawings/${drawingId}/analyze`,
       { method: 'POST' }
     );
   },
 
   getChatHistory: (drawingId: number | string) => {
     return request<ChatMessageResponse[]>(
-      `/upload-drawing/drawings/${drawingId}/chat`
+      `/drawings/${drawingId}/chat`
     );
   },
 
   sendChatMessage: (drawingId: number | string, content: string) => {
     return request<ChatMessageResponse>(
-      `/upload-drawing/drawings/${drawingId}/chat`,
+      `/drawings/${drawingId}/chat`,
       {
         method: 'POST',
         body: JSON.stringify({ content }),
