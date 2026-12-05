@@ -4,10 +4,10 @@ import { FilePicker } from '../components/ui/FilePicker';
 
 interface HomeScreenProps {
   onNavigate: (screen: Screen) => void;
-  // Просто передаем файл наверх в App.tsx
   onFileSelected: (file: File) => void;
   theme?: 'light' | 'dark';
   toggleTheme?: () => void;
+  onLogout?: () => void;
 }
 
 const steps = [
@@ -16,10 +16,22 @@ const steps = [
   { number: '3', title: 'Получите советы', text: 'Что улучшить и как именно' },
 ];
 
-export const HomeScreen = ({ onNavigate, onFileSelected, theme, toggleTheme }: HomeScreenProps) => {
+export const HomeScreen = ({
+  onNavigate,
+  onFileSelected,
+  theme,
+  toggleTheme,
+  onLogout,
+}: HomeScreenProps) => {
   return (
     <div className="min-h-screen flex flex-col bg-[var(--color-bg-primary)]">
-      <Header active="home" onNavigate={onNavigate} theme={theme} toggleTheme={toggleTheme} />
+      <Header
+        active="home"
+        onNavigate={onNavigate}
+        theme={theme}
+        toggleTheme={toggleTheme}
+        onLogout={onLogout}
+      />
 
       <main className="flex-1 flex flex-col">
         {/* Hero Section */}

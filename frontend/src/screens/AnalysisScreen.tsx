@@ -6,10 +6,13 @@ import { ChatArea } from '../components/chat/ChatArea';
 import { ChatInput } from '../components/chat/ChatInput';
 import type { ChatMessage } from '../components/chat/MessageBubble';
 import type { ActiveWork } from '../App';
+import type { DrawingResponse } from '../api/types';
 import { worksApi } from '../api/works';
 
 interface AnalysisScreenProps {
   activeWork: ActiveWork | null;
+  works: DrawingResponse[];
+  onSelectWork: (drawing: DrawingResponse) => void;
   onNavigate: (screen: Screen) => void;
   onFileSelected: (file: File) => void;
   theme?: 'light' | 'dark';
@@ -19,15 +22,17 @@ interface AnalysisScreenProps {
 
 export const AnalysisScreen = ({
   activeWork,
+  works,
+  onSelectWork,
   onNavigate,
   onFileSelected,
   theme,
   toggleTheme,
-}: AnalysisScreenProps) => {
+  onLogout,
+}: AnalysisScreenProps) =>  {
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [isSending, setIsSending] = useState(false);
 
-  // Подгружаем историю переписки с бэкенда, когда работа загружена и имеет числовой ID
   useEffect(() => {
     if (!activeWork || activeWork.id === 'temp' || activeWork.isUploading) {
       setChatHistory([]);
@@ -56,33 +61,18 @@ export const AnalysisScreen = ({
     };
   }, [activeWork?.id, activeWork?.isUploading]);
 
-  if (!activeWork) {
-    return (
-      <div className="h-screen flex flex-col items-center justify-center bg-[var(--color-bg-primary)]">
-        <p className="text-lg text-[var(--color-text-secondary)] mb-4">
-          Нет активной работы
-        </p>
-        <button
-          onClick={() => onNavigate('home')}
-          className="text-[var(--color-accent-primary)] hover:underline font-bold"
-        >
-          Вернуться на главную
-        </button>
-      </div>
-    );
-  }
+  const initialMessages: ChatMessage[] = activeWork
+    ? [
+        {
+          id: 'initial-user',
+          role: 'user',
+          text: 'Оцени композицию и подскажи, что улучшить в работе',
+          imageUrl: activeWork.imageUrl,
+        },
+      ]
+    : [];
 
-  // Базовые сообщения: загруженный рисунок + первичный разбор от ИИ
-  const initialMessages: ChatMessage[] = [
-    {
-      id: 'initial-user',
-      role: 'user',
-      text: 'Оцени композицию и подскажи, что улучшить в работе',
-      imageUrl: activeWork.imageUrl,
-    },
-  ];
-
-  if (!activeWork.isUploading && activeWork.aiFeedback) {
+  if (activeWork && !activeWork.isUploading && activeWork.aiFeedback) {
     initialMessages.push({
       id: 'initial-ai',
       role: 'ai',
@@ -90,12 +80,10 @@ export const AnalysisScreen = ({
     });
   }
 
-  // Объединяем первичный разбор и последующие сообщения чата
   const allMessages = [...initialMessages, ...chatHistory];
 
-  // Отправка нового сообщения в чат
   const handleSendMessage = async (text: string) => {
-    if (activeWork.id === 'temp' || isSending) return;
+    if (!activeWork || activeWork.id === 'temp' || isSending) return;
 
     const tempUserMsg: ChatMessage = {
       id: `temp-${Date.now()}`,
@@ -131,7 +119,7 @@ export const AnalysisScreen = ({
     }
   };
 
-  const isBusy = activeWork.isUploading || isSending;
+  const isBusy = Boolean(activeWork?.isUploading || isSending);
 
   return (
     <div className="h-screen flex flex-col bg-[var(--color-bg-primary)]">
@@ -140,19 +128,34 @@ export const AnalysisScreen = ({
         onNavigate={onNavigate}
         theme={theme}
         toggleTheme={toggleTheme}
+        onLogout={onLogout}
       />
 
       <div className="flex flex-1 min-h-0">
-        <Sidebar onUpload={onFileSelected} />
+        <Sidebar
+          works={works}
+          activeWorkId={activeWork?.id}
+          onSelectWork={onSelectWork}
+          onUpload={onFileSelected}
+        />
 
         <main className="flex-1 flex flex-col min-h-0 min-w-0">
-          <ChatArea messages={allMessages} isLoading={isBusy} />
-
-          <ChatInput
-            onSend={handleSendMessage}
-            onFileSelected={onFileSelected}
-            disabled={isBusy}
-          />
+          {activeWork ? (
+            <>
+              <ChatArea messages={allMessages} isLoading={isBusy} />
+              <ChatInput
+                onSend={handleSendMessage}
+                onFileSelected={onFileSelected}
+                disabled={isBusy}
+              />
+            </>
+          ) : (
+            <div className="flex-1 flex items-center justify-center p-8 text-center">
+              <p className="text-lg font-bold text-[var(--color-text-secondary)]">
+                Выберите работу из списка слева или загрузите новую
+              </p>
+            </div>
+          )}
         </main>
       </div>
     </div>
